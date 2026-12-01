@@ -516,7 +516,11 @@ def cmd_presets():
         for name, errs in bad.items():
             print(f"  {name}: " + "; ".join(errs))
         return 1
-    rel = os.path.relpath(PRESET_FILE, HERE).replace(os.sep, "/")
+    try:
+        rel = os.path.relpath(PRESET_FILE, HERE)
+    except ValueError:  # Windows: the file is on a different drive
+        rel = PRESET_FILE
+    rel = rel.replace(os.sep, "/")
     print(f"Wrote {rel} ({len(good)} synthetic presets, all valid)")
     for name, p in good.items():
         print(f"  {name}: {describe(p)}")
