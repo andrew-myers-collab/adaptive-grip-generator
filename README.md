@@ -1,5 +1,7 @@
 # adaptive-grip-generator
 
+[![ci](https://github.com/andrew-myers-collab/adaptive-grip-generator/actions/workflows/ci.yml/badge.svg)](https://github.com/andrew-myers-collab/adaptive-grip-generator/actions/workflows/ci.yml)
+
 Not a medical device. The size suggestion is a starting point. A person must try the grip and check comfort, skin, and that the tool stays tight in the socket.
 
 ## Problem
@@ -31,7 +33,23 @@ Wrote presets/grip_presets.json (5 synthetic presets, all valid)
 Real output of `python grip.py suggest --hand-length 180 --palm-width 80`: `grip_diameter: 32 mm`, `grip_length: 100 mm`, then a JSON set.
 
 ## Sample renders from CI
-Pending CI. The `render` job in `.github/workflows/ci.yml` renders the 5 presets with OpenSCAD and uploads `out/` (STL and PNG files) as the `renders` artifact. Add the PNG files here after the first green run.
+These images and this log come from the `render` job of the GitHub Actions workflow (real OpenSCAD output).
+
+![BRUSH-CYL_iso](docs/renders/BRUSH-CYL_iso.png)
+![FORK-BULB_iso](docs/renders/FORK-BULB_iso.png)
+![PEN-BULB_iso](docs/renders/PEN-BULB_iso.png)
+![SPOON-CONTOUR_iso](docs/renders/SPOON-CONTOUR_iso.png)
+![TOOL-LARGE_iso](docs/renders/TOOL-LARGE_iso.png)
+
+```text
+Adaptive grip generator. Not a medical device. Try every grip with the user before regular use.
+Rendering with /usr/bin/openscad
+  SPOON-CONTOUR: 3412 triangles, checks OK, volume 75.9 cm3, mass 94 g (PLA)
+  FORK-BULB: 5628 triangles, checks OK, volume 93.3 cm3, mass 116 g (PLA)
+  BRUSH-CYL: 524 triangles, checks OK, volume 58.0 cm3, mass 72 g (PLA)
+  PEN-BULB: 5632 triangles, checks OK, volume 35.7 cm3, mass 44 g (PLA)
+  TOOL-LARGE: 2698 triangles, checks OK, volume 201.9 cm3, mass 250 g (PLA)
+```
 
 ## Parameters
 All lengths in mm. The grip axis is +Z. The socket opens at z = 0.
