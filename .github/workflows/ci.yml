@@ -1,0 +1,57 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        python: ["3.12", "3.14"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install
+        run: python --version
+      - name: Tests
+        run: python -m unittest discover -s tests -t .
+      - name: Demo presets
+        run: python grip.py presets
+      - name: Demo suggest
+        run: python grip.py suggest --hand-length 180 --palm-width 80
+  render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash  # bash -eo pipefail, so a failed render fails the step
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install OpenSCAD
+        run: sudo apt-get update && sudo apt-get install -y openscad xvfb
+      - run: openscad --version
+      - name: Render presets and check the STL files
+        run: xvfb-run -a python grip.py render 2>&1 | tee render-log.txt
+      - name: Fail if anything is missing
+        run: |
+          ls -la out
+          test "$(ls out/*.stl | wc -l)" -eq 5
+          test "$(ls out/*.png | wc -l)" -eq 5
+          grep -q "OpenSCAD was not found" render-log.txt && exit 1 || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: renders
+          path: |
+            out/
+            render-log.txt

@@ -1,0 +1,69 @@
+{
+  "fileFormatVersion": "1",
+  "parameterSets": {
+    "SPOON-CONTOUR": {
+      "grip_shape": "contoured",
+      "grip_diameter": "32",
+      "grip_length": "100",
+      "finger_groove_count": "4",
+      "groove_depth": "1.5",
+      "shank_shape": "flat",
+      "shank_width": "12",
+      "shank_thickness": "3",
+      "shank_clearance": "0.3",
+      "socket_depth": "60",
+      "end_cap": "closed",
+      "facets": "64"
+    },
+    "FORK-BULB": {
+      "grip_shape": "bulb",
+      "grip_diameter": "36",
+      "grip_length": "110",
+      "bulb_ratio": "1.25",
+      "shank_shape": "round",
+      "shank_diameter": "7",
+      "shank_clearance": "0.3",
+      "socket_depth": "70",
+      "end_cap": "closed",
+      "facets": "64"
+    },
+    "BRUSH-CYL": {
+      "grip_shape": "cylinder",
+      "grip_diameter": "28",
+      "grip_length": "100",
+      "shank_shape": "flat",
+      "shank_width": "14",
+      "shank_thickness": "4",
+      "shank_clearance": "0.3",
+      "socket_depth": "50",
+      "end_cap": "closed",
+      "facets": "64"
+    },
+    "PEN-BULB": {
+      "grip_shape": "bulb",
+      "grip_diameter": "26",
+      "grip_length": "90",
+      "bulb_ratio": "1.2",
+      "shank_shape": "round",
+      "shank_diameter": "9",
+      "shank_clearance": "0.3",
+      "socket_depth": "90",
+      "end_cap": "open",
+      "facets": "64"
+    },
+    "TOOL-LARGE": {
+      "grip_shape": "contoured",
+      "grip_diameter": "45",
+      "grip_length": "130",
+      "finger_groove_count": "3",
+      "groove_depth": "1.5",
+      "shank_shape": "flat",
+      "shank_width": "12",
+      "shank_thickness": "3",
+      "shank_clearance": "0.3",
+      "socket_depth": "60",
+      "end_cap": "closed",
+      "facets": "64"
+    }
+  }
+}

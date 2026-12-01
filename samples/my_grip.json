@@ -1,0 +1,3 @@
+{"grip_shape": "bulb", "grip_diameter": 36, "grip_length": 110, "bulb_ratio": 1.25,
+ "shank_shape": "round", "shank_diameter": 7, "shank_clearance": 0.3, "socket_depth": 70,
+ "end_cap": "closed", "facets": 64}
