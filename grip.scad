@@ -17,6 +17,9 @@ shank_clearance = 0.3;      // added to each side of the socket
 socket_depth = 60;          // socket length from z = 0
 end_cap = "closed";         // [open, closed]
 facets = 64;                // $fn
+socket_angle = 0;           // [0:25] socket tilt about Y, degrees, pivot at the mouth
+weight_pocket_diameter = 0; // 0 = no pocket, else 8..20
+weight_pocket_depth = 0;    // [0:40] pocket depth from the top (z = L)
 
 $fn = facets;
 
@@ -61,11 +64,15 @@ module groove_cutters() {
         }
 }
 
-// Socket from z = -0.01. An open end cap runs it through the top.
+// Socket from below z = 0. An open end cap runs it through the top.
+// socket_angle tilts it about Y around (0, 0, 0). The 20 mm lead below
+// z = 0 keeps the mouth open when the socket is tilted.
+lead = 20;
 module socket() {
     top = end_cap == "open" ? grip_length + 0.01 : socket_depth;
-    translate([0, 0, -0.01])
-        linear_extrude(height = top + 0.01) {
+    rotate([0, socket_angle, 0])
+    translate([0, 0, -lead])
+        linear_extrude(height = top + lead) {
             if (shank_shape == "round")
                 circle(d = shank_diameter + 2 * shank_clearance);
             else
@@ -74,9 +81,17 @@ module socket() {
         }
 }
 
+// Weight pocket: a cylinder that opens at z = L. The user seals it.
+module weight_pocket() {
+    translate([0, 0, grip_length - weight_pocket_depth])
+        cylinder(d = weight_pocket_diameter, h = weight_pocket_depth + 1);
+}
+
 difference() {
     body();
     if (grip_shape == "contoured" && finger_groove_count > 0)
         groove_cutters();
     socket();
+    if (weight_pocket_diameter > 0 && weight_pocket_depth > 0)
+        weight_pocket();
 }
