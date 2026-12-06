@@ -4,6 +4,7 @@ Standard library only. The OpenSCAD model is grip.scad (OpenSCAD 2021.01).
 All lengths are in mm. The grip axis is +Z and the socket opens at z = 0.
 """
 import argparse
+import collections
 import json
 import math
 import os
@@ -23,12 +24,15 @@ BANNER = ("Adaptive grip generator. Not a medical device. "
 
 MIN_WALL = 2.4        # mm, rule GRP010
 MIN_PITCH = 14.0      # mm, rule GRP013
+MIN_FLOOR = 3.0       # mm, rule GRP020
+CHAMFER = 1.0         # mm, 45 degree chamfer at both ends (grip.scad cham)
+DEGENERATE_AREA = 1e-9  # mm2, stlcheck
 BBOX_TOL = 0.5        # mm, render check (facet error allowed)
 RENDER_TIMEOUT = 1800  # seconds per OpenSCAD call
 DENSITY = {"PLA": 1.24, "PETG": 1.27, "TPU": 1.21}  # g/cm3
 
 # name, kind, range or choices, default, scope (None = always used)
-# kind: "choice", "int" (whole number), "num" (any number)
+# kind: "choice", "int" (whole number), "num" (any number), "num0" (0 or the range)
 SPEC = [
     ("grip_shape", "choice", ("cylinder", "bulb", "contoured"), "contoured", None),
     ("grip_diameter", "num", (20, 50), 32, None),
@@ -44,8 +48,15 @@ SPEC = [
     ("socket_depth", "num", (20, 120), 60, None),
     ("end_cap", "choice", ("open", "closed"), "closed", None),
     ("facets", "int", (32, 96), 64, None),
+    ("socket_angle", "num", (0, 25), 0, None),
+    ("weight_pocket_diameter", "num0", (8, 20), 0, None),
+    ("weight_pocket_depth", "num", (0, 40), 0, None),
 ]
 SPEC_BY_NAME = {row[0]: row for row in SPEC}
+
+# Keys added after the first release. At their default they are left out of the
+# preset file and the suggest output, so those stay byte-identical.
+NEW_KEYS = ("socket_angle", "weight_pocket_diameter", "weight_pocket_depth")
 
 # Synthetic presets. Only the keys that differ from the defaults are listed.
 PRESETS = {
@@ -108,6 +119,8 @@ def suggest_set(hand_length, palm_width):
     params["finger_groove_count"] = min(4, int((length - 20) // MIN_PITCH))
     params["socket_depth"] = min(60, length - 3)
     for name, _kind, _rng, default, scope in SPEC:
+        if name in NEW_KEYS:
+            continue
         if name not in params and (scope is None or scope[1] == _default_of(scope[0])):
             params[name] = default
     return params
@@ -137,16 +150,20 @@ def _check_value(name, kind, rng, value):
         return f"GRP002: {name} must be a number"
     if kind == "int" and float(value) != int(value):
         return f"GRP002: {name} must be a whole number"
+    if kind == "num0" and value == 0:
+        return None
     if not rng[0] <= value <= rng[1]:
-        return f"GRP003: {name} {fmt(value)} is outside {fmt(rng[0])}..{fmt(rng[1])}"
+        extra = " (or 0 for none)" if kind == "num0" else ""
+        return f"GRP003: {name} {fmt(value)} is outside {fmt(rng[0])}..{fmt(rng[1])}{extra}"
     return None
 
 
-def validate(params):
+def validate(params, ends=False):
     """Validate a parameter set.
 
     Returns (errors, warnings, filled). Each message starts with its GRP ID.
     Range checks run first. Cross checks run only when they all pass.
+    ends=True also checks the wall at the chamfered ends (GRP016).
     """
     errors, warnings = [], []
     if not isinstance(params, dict):
@@ -196,6 +213,29 @@ def validate(params):
         elif groove_pitch(filled) < MIN_PITCH:
             errors.append(f"GRP013: groove pitch {groove_pitch(filled):.1f} mm is under "
                           f"{MIN_PITCH:.0f} mm (use a longer grip or fewer grooves)")
+    if filled["socket_angle"] > 0:
+        bottom = wall - socket_offset(filled)
+        if wall >= MIN_WALL and bottom < MIN_WALL:
+            errors.append(f"GRP017: wall at the angled socket bottom {bottom:.2f} mm is under "
+                          f"{MIN_WALL} mm (reduce socket_angle or socket_depth)")
+        if filled["end_cap"] == "open":
+            errors.append("GRP018: socket_angle needs end_cap closed")
+    if has_pocket(filled):
+        if filled["end_cap"] == "open":
+            errors.append("GRP019: a weight pocket needs end_cap closed")
+        floor = length - filled["weight_pocket_depth"] - depth
+        if filled["end_cap"] == "closed" and floor < MIN_FLOOR:  # open: GRP019 covers it
+            errors.append(f"GRP020: floor between socket and weight pocket {fmt(floor)} mm "
+                          f"is under {fmt(MIN_FLOOR)} mm")
+        pocket_wall = min_outer_radius(filled) - filled["weight_pocket_diameter"] / 2
+        if pocket_wall < MIN_WALL:
+            errors.append(f"GRP021: wall around the weight pocket {pocket_wall:.2f} mm "
+                          f"is under {MIN_WALL} mm")
+    if ends:
+        for z, end in end_wall(filled):
+            if end < MIN_WALL:
+                errors.append(f"GRP016: end wall at z = {fmt(z)} is {end:.2f} mm, under "
+                              f"{MIN_WALL} mm (the 1 mm chamfer thins the wall)")
     if depth < 0.4 * length:
         warnings.append(f"GRP015: warning: socket_depth {fmt(depth)} is under 40 percent of "
                         "grip_length; the socket may be too short to hold the tool")
@@ -239,6 +279,42 @@ def groove_pitch(p):
     return (p["grip_length"] - 20) / p["finger_groove_count"]
 
 
+def outer_r(p, z):
+    """Outer radius of the body at height z, before the chamfers and grooves."""
+    if p["grip_shape"] == "bulb":
+        return bulb_radius(p, z)
+    return p["grip_diameter"] / 2
+
+
+def end_wall(p):
+    """Rule 7: [(z, wall)] at the socket mouth, plus z = L for an open end cap.
+
+    The chamfer takes 1 mm off the radius at the end. Grooves start at z >= 10.
+    """
+    s = socket_half_diagonal(p)
+    walls = [(0, outer_r(p, CHAMFER) - CHAMFER - s)]
+    if p["end_cap"] == "open":
+        length = p["grip_length"]
+        walls.append((length, outer_r(p, length - CHAMFER) - CHAMFER - s))
+    return walls
+
+
+def socket_offset(p):
+    """Rule 8: side offset of the angled socket axis at the socket bottom."""
+    return p["socket_depth"] * math.tan(math.radians(p["socket_angle"]))
+
+
+def has_pocket(p):
+    return p["weight_pocket_diameter"] > 0 and p["weight_pocket_depth"] > 0
+
+
+def pocket_volume_cm3(p):
+    """Rule 9: weight pocket volume. 0 when there is no pocket."""
+    if not has_pocket(p):
+        return 0.0
+    return math.pi * (p["weight_pocket_diameter"] / 2) ** 2 * p["weight_pocket_depth"] / 1000
+
+
 def bulb_radius(p, z):
     """Rule 5: outer radius of the bulb grip at height z."""
     r_end = p["grip_diameter"] / (2 * p["bulb_ratio"])
@@ -246,7 +322,11 @@ def bulb_radius(p, z):
 
 
 def expected_bbox(p):
-    """Rule 6: ((xmin, ymin, zmin), (xmax, ymax, zmax))."""
+    """Rule 6: ((xmin, ymin, zmin), (xmax, ymax, zmax)).
+
+    The angled socket and the weight pocket are cuts inside the body, and
+    GRP017 and GRP021 keep a wall around them, so they do not change the bbox.
+    """
     r = p["grip_diameter"] / 2
     return (-r, -r, 0.0), (r, r, float(p["grip_length"]))
 
@@ -261,11 +341,11 @@ def describe(p):
 
 # ---------------------------------------------------------------- presets
 
-def preset_sets():
+def preset_sets(ends=False):
     """Return {name: filled set} and {name: errors} for all presets."""
     good, bad = {}, {}
     for name, overrides in PRESETS.items():
-        errors, _warn, filled = validate(overrides)
+        errors, _warn, filled = validate(overrides, ends)
         if errors:
             bad[name] = errors
         else:
@@ -277,13 +357,14 @@ def preset_file_data(sets):
     """OpenSCAD parameter set file, format version 1. All values are strings."""
     return {"fileFormatVersion": "1",
             "parameterSets": {name: {k: fmt(v) if not isinstance(v, str) else v
-                                     for k, v in s.items()}
+                                     for k, v in s.items()
+                                     if not (k in NEW_KEYS and v == _default_of(k))}
                               for name, s in sets.items()}}
 
 
-def write_presets(path=None):
+def write_presets(path=None, ends=False):
     path = path or PRESET_FILE
-    good, bad = preset_sets()
+    good, bad = preset_sets(ends)
     if bad:
         return good, bad
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -357,6 +438,33 @@ def check_stl(path, params):
     return problems, tris
 
 
+def triangle_area(tri):
+    a, b, c = tri
+    u = [b[i] - a[i] for i in range(3)]
+    v = [c[i] - a[i] for i in range(3)]
+    cross = (u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0])
+    return math.sqrt(sum(x * x for x in cross)) / 2
+
+
+def mesh_check(tris):
+    """Rule 10: closed-mesh check. Every undirected edge must occur exactly twice.
+
+    Vertices are keyed by coordinates rounded to 4 decimals.
+    """
+    edges = collections.Counter()
+    degenerate = 0
+    for tri in tris:
+        keys = [tuple(round(c, 4) + 0.0 for c in v) for v in tri]  # + 0.0 turns -0.0 into 0.0
+        for i in range(3):
+            edges[tuple(sorted((keys[i], keys[(i + 1) % 3])))] += 1
+        if triangle_area(tri) < DEGENERATE_AREA:
+            degenerate += 1
+    open_edges = sum(1 for n in edges.values() if n != 2)
+    return {"triangles": len(tris), "open_edges": open_edges, "degenerate": degenerate,
+            "bbox": [list(b) for b in stl_bbox(tris)] if tris else None,
+            "closed": bool(tris) and open_edges == 0 and degenerate == 0}
+
+
 def check_png(path):
     """Rule 6 for the PNG: signature and size above 2000 bytes."""
     try:
@@ -411,7 +519,7 @@ def render_commands(exe, name, presets=None, scad=None, out_dir=None):
             base + ["-o", png, "--imgsize=800,800", "--viewall", "--autocenter", scad]]
 
 
-def cmd_render(only=None):
+def cmd_render(only=None, check_mesh=False):
     good, bad = write_presets()
     if bad:
         for name, errs in bad.items():
@@ -452,12 +560,18 @@ def cmd_render(only=None):
         if not problems:
             problems, tris = check_stl(stl_path, good[name])
             problems += check_png(png_path)
+            if check_mesh and tris:
+                mesh = mesh_check(tris)
+                if not mesh["closed"]:
+                    problems.append(f"mesh not closed: {mesh['open_edges']} open edges, "
+                                    f"{mesh['degenerate']} degenerate triangles")
         if problems:
             failed = True
             print(f"  {name}: FAILED: " + "; ".join(problems))
         else:
             vol = stl_volume_mm3(tris)
-            print(f"  {name}: {len(tris)} triangles, checks OK, volume {vol / 1000:.1f} cm3, "
+            closed = ", mesh closed" if check_mesh else ""
+            print(f"  {name}: {len(tris)} triangles, checks OK{closed}, volume {vol / 1000:.1f} cm3, "
                   f"mass {mass_g(vol, DENSITY['PLA']):.0f} g (PLA)")
     return 1 if failed else 0
 
@@ -484,7 +598,7 @@ def cmd_suggest(hand_length, palm_width):
     return 0
 
 
-def cmd_check(path):
+def cmd_check(path, ends=False):
     try:
         with open(path, encoding="utf-8") as fh:
             params = json.load(fh)
@@ -494,7 +608,7 @@ def cmd_check(path):
     except ValueError as exc:
         print(f"error: {path} is not valid JSON: {exc}", file=sys.stderr)
         return 2
-    errors, warnings, filled = validate(params)
+    errors, warnings, filled = validate(params, ends)
     if errors:
         print("\n".join(errors))
         return 1
@@ -504,14 +618,24 @@ def cmd_check(path):
     print(f"min outer radius {min_outer_radius(filled):.2f} mm, "
           f"socket half-diagonal {socket_half_diagonal(filled):.2f} mm")
     print("bounding box " + " x ".join(f"{b - a:.1f}" for a, b in zip(lo, hi)) + " mm")
+    # Extra lines only for new features in use, so old output stays the same.
+    if filled["socket_angle"] > 0:
+        off = socket_offset(filled)
+        print(f"socket angle {fmt(filled['socket_angle'])} deg, axis offset {off:.2f} mm, "
+              f"wall at socket bottom {min_wall(filled) - off:.2f} mm")
+    if has_pocket(filled):
+        print(f"weight pocket volume {pocket_volume_cm3(filled):.2f} cm3")
+    if ends:
+        for z, wall in end_wall(filled):
+            print(f"end wall at z = {fmt(z)}: {wall:.2f} mm")
     for line in warnings:
         print(line)
     return 0
 
 
-def cmd_presets():
+def cmd_presets(ends=False):
     print(BANNER)
-    good, bad = write_presets()
+    good, bad = write_presets(ends=ends)
     if bad:
         for name, errs in bad.items():
             print(f"  {name}: " + "; ".join(errs))
@@ -523,8 +647,31 @@ def cmd_presets():
     rel = rel.replace(os.sep, "/")
     print(f"Wrote {rel} ({len(good)} synthetic presets, all valid)")
     for name, p in good.items():
-        print(f"  {name}: {describe(p)}")
+        extra = f", end wall {min(w for _z, w in end_wall(p)):.1f} mm" if ends else ""
+        print(f"  {name}: {describe(p)}{extra}")
     return 0
+
+
+def cmd_stlcheck(path, out_format="text"):
+    """Exit 0 closed, 1 open edges or degenerate triangles, 2 unreadable file."""
+    try:
+        tris = read_stl(path)
+    except (OSError, ValueError, struct.error) as exc:
+        print(f"error: cannot read STL {path}: {exc}", file=sys.stderr)
+        return 2
+    if not tris:
+        print(f"error: {path} has no STL triangles", file=sys.stderr)
+        return 2
+    mesh = mesh_check(tris)
+    if out_format == "json":
+        print(json.dumps(mesh, sort_keys=True))
+    else:
+        lo, hi = mesh["bbox"]
+        print(f"{mesh['triangles']} triangles, {mesh['open_edges']} open edges, "
+              f"{mesh['degenerate']} degenerate triangles")
+        print("bbox " + ", ".join(f"{a:.2f}..{b:.2f}" for a, b in zip(lo, hi)) + " mm (x, y, z)")
+        print("CLOSED" if mesh["closed"] else "NOT CLOSED")
+    return 0 if mesh["closed"] else 1
 
 
 def cmd_mass(path, material, density):
@@ -557,9 +704,15 @@ def build_parser():
     s.add_argument("--palm-width", type=float, required=True, metavar="MM")
     c = sub.add_parser("check", help="validate a parameter JSON file")
     c.add_argument("file")
-    sub.add_parser("presets", help="validate presets and write presets/grip_presets.json")
+    c.add_argument("--ends", action="store_true", help="also check the wall at the chamfered ends")
+    pr = sub.add_parser("presets", help="validate presets and write presets/grip_presets.json")
+    pr.add_argument("--ends", action="store_true", help="also check the wall at the chamfered ends")
     r = sub.add_parser("render", help="render presets with OpenSCAD and check the STL files")
     r.add_argument("--only", metavar="NAME")
+    r.add_argument("--mesh-check", action="store_true", help="also check that each mesh is closed")
+    sc = sub.add_parser("stlcheck", help="check that an STL mesh is closed")
+    sc.add_argument("stl")
+    sc.add_argument("--format", choices=("text", "json"), default="text")
     m = sub.add_parser("mass", help="estimate the mass of a solid STL")
     m.add_argument("stl")
     m.add_argument("--material", choices=sorted(DENSITY), default="PLA")
@@ -575,11 +728,13 @@ def main(argv=None):
     if args.command == "suggest":
         return cmd_suggest(args.hand_length, args.palm_width)
     if args.command == "check":
-        return cmd_check(args.file)
+        return cmd_check(args.file, args.ends)
     if args.command == "presets":
-        return cmd_presets()
+        return cmd_presets(args.ends)
     if args.command == "render":
-        return cmd_render(args.only)
+        return cmd_render(args.only, args.mesh_check)
+    if args.command == "stlcheck":
+        return cmd_stlcheck(args.stl, args.format)
     if args.density is not None and args.density <= 0:
         print("error: --density must be above 0", file=sys.stderr)
         return 2

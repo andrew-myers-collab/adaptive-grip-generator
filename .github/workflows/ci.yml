@@ -26,6 +26,8 @@ jobs:
         run: python grip.py presets
       - name: Demo suggest
         run: python grip.py suggest --hand-length 180 --palm-width 80
+      - name: Demo angled socket, weight pocket and end walls
+        run: python grip.py check samples/angled_weighted.json --ends
   render:
     runs-on: ubuntu-latest
     timeout-minutes: 90
@@ -48,6 +50,16 @@ jobs:
           test "$(ls out/*.stl | wc -l)" -eq 5
           test "$(ls out/*.png | wc -l)" -eq 5
           grep -q "OpenSCAD was not found" render-log.txt && exit 1 || true
+      - name: Render the angled and weighted sample (samples/angled_weighted.json)
+        run: |
+          mkdir -p out/extra
+          openscad -D grip_diameter=45 -D grip_length=130 -D finger_groove_count=3 \
+            -D socket_angle=10 -D weight_pocket_diameter=12 -D weight_pocket_depth=30 \
+            -o out/extra/angled_weighted.stl grip.scad
+          test -s out/extra/angled_weighted.stl
+      - name: Closed-mesh check of the sample (report only until round 3)
+        continue-on-error: true
+        run: python grip.py stlcheck out/extra/angled_weighted.stl
       - uses: actions/upload-artifact@v4
         if: always()
         with:

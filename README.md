@@ -11,13 +11,16 @@ A weak grasp often needs a thicker or shaped handle on a spoon, fork, toothbrush
 ```
 python grip.py suggest --hand-length 180 --palm-width 80   # starting size and a JSON set
 python grip.py check samples/my_grip.json                  # validate a set
+python grip.py check samples/angled_weighted.json --ends   # angled socket, weight pocket, end walls
 python grip.py presets                                     # write presets/grip_presets.json
 python grip.py render                                      # needs OpenSCAD; writes out/*.stl, out/*_iso.png
+python grip.py render --mesh-check                         # also check that each mesh is closed
+python grip.py stlcheck out/SPOON-CONTOUR.stl              # closed-mesh check of one STL
 python grip.py mass out/SPOON-CONTOUR.stl --material PETG  # solid-print mass estimate
 python -m unittest discover -s tests -t .                  # tests, no OpenSCAD needed
 ```
 To render one set by hand: `openscad -p presets/grip_presets.json -P FORK-BULB -o fork.stl grip.scad`.
-Exit codes: 0 OK, 1 validation or render check failed, 2 usage error or missing file. If OpenSCAD is missing, `render` prints how to install it and exits 0.
+Exit codes: 0 OK, 1 validation or render check failed, 2 usage error or missing file. If OpenSCAD is missing, `render` prints how to install it and exits 0. `stlcheck`: 0 closed, 1 open edges or degenerate triangles, 2 unreadable file.
 
 ## Sample output
 Real output of `python grip.py presets` (run on a development machine):
@@ -70,8 +73,12 @@ All lengths in mm. The grip axis is +Z. The socket opens at z = 0.
 | socket_depth | 20..120 | 60 | socket length from z = 0 |
 | end_cap | open, closed | closed | closed keeps 3 mm of solid at the top |
 | facets | 32..96 integer | 64 | `$fn` |
+| socket_angle | 0..25 | 0 | socket tilt about Y in degrees, pivot at the mouth (z = 0) |
+| weight_pocket_diameter | 0 or 8..20 | 0 | 0 = no pocket |
+| weight_pocket_depth | 0..40 | 0 | pocket depth from the top (z = L) |
 
 A key for an unused shape (for example `groove_depth` with `bulb`) is an error. Missing optional keys take the defaults.
+The last three keys are left out of `presets/grip_presets.json` and the `suggest` output when they have their default, so those files did not change. The defaults give the old shape and the old bounding box.
 
 ## Rules
 | ID | Rule |
@@ -86,8 +93,26 @@ A key for an unused shape (for example `groove_depth` with `bulb`) is an error. 
 | GRP013 | Contoured: groove pitch (length - 20) / count is under 14 mm |
 | GRP014 | Contoured with finger_groove_count 0 (use cylinder) |
 | GRP015 | Warning only: socket_depth is under 40 percent of grip_length |
+| GRP016 | Only with `--ends`: wall at a chamfered end is under 2.4 mm |
+| GRP017 | socket_angle > 0 and the wall at the socket bottom (min wall - socket_depth x tan(angle)) is under 2.4 mm |
+| GRP018 | socket_angle > 0 and end_cap open |
+| GRP019 | Weight pocket and end_cap open |
+| GRP020 | Weight pocket and grip_length - weight_pocket_depth - socket_depth < 3 (no floor) |
+| GRP021 | Weight pocket and minimum outer radius - weight_pocket_diameter / 2 < 2.4 |
 
-Range checks run first. Cross checks (GRP010 and up) run only when the ranges pass.
+Range checks run first. Cross checks (GRP010 and up) run only when the ranges pass. GRP017 does not repeat a GRP010 error.
+
+### End walls (`--ends`)
+`check FILE --ends` and `presets --ends` also check the wall at the socket mouth (z = 0) and, for an open end cap, at the top (z = L). The 1 mm chamfer makes the outer radius at the end `outer_r(1) - 1`, where `outer_r` is the bulb curve for a bulb and D/2 for the other shapes. The grooves start at z >= 10, so they do not cut the end. End wall = that radius - socket half-diagonal. Below 2.4 mm gives GRP016. Without `--ends` the output and exit code do not change. Planted example: `samples/invalid_ends/grp016_mouth_wall.json` (it is not in `samples/invalid/`, because it is valid without the flag).
+
+### Closed-mesh check (`stlcheck`, `render --mesh-check`)
+`python grip.py stlcheck FILE.stl [--format text|json]` reads an ASCII or binary STL. Each vertex is keyed by its coordinates rounded to 4 decimals. The mesh is closed when every undirected edge occurs exactly twice and no triangle has an area under 1e-9 mm2. It prints the triangle count, open-edge count, degenerate count, and bounding box. `render --mesh-check` adds this check to each rendered STL. A closed mesh is still not proof of printability.
+
+### Angled socket (`socket_angle`)
+For a bent utensil the socket can tilt up to 25 degrees about Y, with the pivot at the socket mouth. The side offset of the socket axis at the socket bottom is `socket_depth x tan(angle)`. The wall that is left must be 2.4 mm or more (GRP017). An open end cap with an angle is an error (GRP018). The outer shape and bounding box do not change. `check` prints the offset and the wall at the socket bottom when the angle is above 0. The `.scad` render of this feature is verified only in GitHub Actions.
+
+### Weight pocket (`weight_pocket_diameter`, `weight_pocket_depth`)
+A cylinder pocket opens at the top (z = L) on the grip axis. The pocket is made only when both values are above 0. `check` prints its volume, `pi x (d/2)^2 x depth / 1000` cm3. It needs a closed end cap (GRP019), a floor of 3 mm or more between the socket and the pocket (GRP020), and a wall of 2.4 mm or more around it (GRP021). The user fills and seals the pocket. This tool does not say which fill material is safe or how much weight is right. The `.scad` render of this feature is verified only in GitHub Actions.
 
 Size suggestion (this project's own heuristic, not a clinical rule or a standard):
 - grip_diameter = round(0.18 x hand length), clamped to 25..45.
@@ -114,13 +139,16 @@ These are suggestions, not tested settings.
 - A short grip from `suggest` lowers the groove count and socket depth when the defaults would fail GRP011 or GRP013.
 - The suggestion rounds halves up.
 - Tests use `unittest` and do not need OpenSCAD. Only the CI `render` job runs OpenSCAD.
+- The socket in `grip.scad` starts 20 mm below z = 0, so a tilted socket still opens fully at the mouth. With angle 0 the cut is the same as before.
 
 ## Limits
-- No bent or angled utensils, weighted grips, strap cuffs, or multi-material prints.
+- No strap cuffs or multi-material prints.
+- The angled socket tilts in one plane only (about Y). GRP017 uses `tan(angle)`, which is a little more strict than the real offset.
+- The weight pocket is a plain cylinder at the top. The tool does not model the fill or its seal.
 - No claim of clinical benefit. No measured fit to a real person.
 - Only OpenSCAD 2021.01 features are used.
-- The wall rule uses the minimum outer radius. It does not model the end chamfers.
-- The STL check compares the bounding box and volume only. It does not prove the shape is printable.
+- The wall rule (GRP010) uses the minimum outer radius. The end chamfers are checked only with `--ends`.
+- `render` checks the bounding box and volume; `--mesh-check` and `stlcheck` add a closed-mesh check. None of these prove the shape is printable.
 
 All data is synthetic. The presets are invented examples.
 
